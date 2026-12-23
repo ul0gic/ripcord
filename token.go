@@ -1,126 +1,108 @@
+// Does:  Reads and updates the Discord credential in the user's home directory.
+// Holds: The managed token takes precedence and updates preserve unrelated lines.
 package main
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-func writeDiscordEnvFile(token string) (string, error) {
-	if strings.TrimSpace(token) == "" {
-		return "", errors.New("token cannot be empty")
+const (
+	startMarker = "# >>> ripcord token >>>"
+	endMarker   = "# <<< ripcord token <<<"
+)
+
+func writeDiscordEnvFile(token string) (path string, err error) {
+	if token == "" || strings.ContainsAny(token, "\r\n\t\"'\\$`") {
+		return "", errors.New("invalid token")
 	}
-	homeDir, err := os.UserHomeDir()
+	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("resolve home dir: %w", err)
+		return "", err
 	}
-	envPath := filepath.Join(homeDir, discordEnvFile)
-
-	existing, err := readEnvFile(homeDir)
+	dir, err := os.OpenRoot(home)
 	if err != nil {
-		return "", fmt.Errorf("read existing %s: %w", envPath, err)
+		return "", err
 	}
+	defer func() { err = errors.Join(err, dir.Close()) }()
+	_, rest, err := readEnvFile(dir)
+	if err != nil {
+		return "", err
+	}
+	err = replaceFile(dir, discordEnvFile, func(w io.Writer) error {
+		if rest != "" && !strings.HasSuffix(rest, "\n") {
+			rest += "\n"
+		}
+		_, err := fmt.Fprintf(w, "%s%s\nexport DISCORD_TOKEN=%q\n%s\n", rest, startMarker, token, endMarker)
+		return err
+	})
+	return filepath.Join(home, discordEnvFile), err
+}
 
-	block := fmt.Sprintf("export DISCORD_TOKEN=%q", token)
-	const startMarker = "# >>> ripcord token >>>"
-	const endMarker = "# <<< ripcord token <<<"
+func readTokenFromEnvFile() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	dir, err := os.OpenRoot(home)
+	if err != nil {
+		return "", err
+	}
+	token, _, err := readEnvFile(dir)
+	return token, errors.Join(err, dir.Close())
+}
 
-	var builder strings.Builder
-	scanner := bufio.NewScanner(strings.NewReader(string(existing)))
-	inBlock := false
-	blockReplaced := false
-
-	for scanner.Scan() {
-		line := scanner.Text()
+func readEnvFile(dir *os.Root) (token, unrelated string, err error) {
+	if err := checkDestination(dir, discordEnvFile); err != nil {
+		return "", "", err
+	}
+	data, err := dir.ReadFile(discordEnvFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	var rest strings.Builder
+	var managed, legacy string
+	var inBlock bool
+	for line := range strings.Lines(string(data)) {
 		trimmed := strings.TrimSpace(line)
-		if trimmed == startMarker {
-			builder.WriteString(startMarker)
-			builder.WriteByte('\n')
-			builder.WriteString(block)
-			builder.WriteByte('\n')
-			builder.WriteString(endMarker)
-			builder.WriteByte('\n')
+		switch trimmed {
+		case startMarker:
+			if inBlock {
+				return "", "", errors.New("nested Discord token block")
+			}
 			inBlock = true
-			blockReplaced = true
-			continue
-		}
-		if trimmed == endMarker {
+		case endMarker:
+			if !inBlock {
+				return "", "", errors.New("unexpected end of Discord token block")
+			}
 			inBlock = false
-			continue
+		default:
+			key, value, ok := strings.Cut(strings.TrimPrefix(trimmed, "export "), "=")
+			if !ok || strings.TrimSpace(key) != "DISCORD_TOKEN" {
+				rest.WriteString(line)
+				continue
+			}
+			value = strings.Trim(strings.TrimSpace(value), `"'`)
+			if inBlock {
+				managed = value
+			} else if legacy == "" {
+				legacy = value
+			}
 		}
-		if inBlock {
-			continue
-		}
-		builder.WriteString(line)
-		builder.WriteByte('\n')
 	}
-	if err := scanner.Err(); err != nil {
-		return "", err
+	if inBlock {
+		return "", "", errors.New("unterminated Discord token block")
 	}
-
-	if !blockReplaced {
-		if len(existing) > 0 && existing[len(existing)-1] != '\n' {
-			builder.WriteByte('\n')
-		}
-		builder.WriteString(startMarker)
-		builder.WriteByte('\n')
-		builder.WriteString(block)
-		builder.WriteByte('\n')
-		builder.WriteString(endMarker)
-		builder.WriteByte('\n')
+	if managed != "" {
+		return managed, rest.String(), nil
 	}
-
-	if err := os.WriteFile(filepath.Clean(envPath), []byte(builder.String()), 0o600); err != nil {
-		return "", err
-	}
-	return envPath, nil
-}
-
-func readTokenFromEnvFile() string {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	data, err := readEnvFile(homeDir)
-	if err != nil || len(data) == 0 {
-		return ""
-	}
-
-	scanner := bufio.NewScanner(strings.NewReader(string(data)))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		line = strings.TrimPrefix(line, "export ")
-		eq := strings.IndexByte(line, '=')
-		if eq < 0 {
-			continue
-		}
-		if strings.TrimSpace(line[:eq]) != "DISCORD_TOKEN" {
-			continue
-		}
-		val := strings.TrimSpace(line[eq+1:])
-		val = strings.Trim(val, `"'`)
-		return val
-	}
-	return ""
-}
-
-// readEnvFile loads the ripcord env file via fs.FS so the read path is a
-// constant filename relative to the user's home dir. Returns nil bytes (and
-// nil error) when the file does not exist.
-func readEnvFile(homeDir string) ([]byte, error) {
-	data, err := fs.ReadFile(os.DirFS(homeDir), discordEnvFile)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return data, nil
+	return legacy, rest.String(), nil
 }

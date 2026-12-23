@@ -1,3 +1,5 @@
+// Does:  Describes the CLI and its supported inputs.
+// Holds: Each scrape example supplies a time window.
 package main
 
 const usageText = `
@@ -32,7 +34,7 @@ Examples
   %s --channel 123 --days 7
 
   # Filter by keywords and export Markdown
-  %s --channel 123 --keyword breach --keyword poc --format markdown
+  %s --channel 123 --days 1 --keyword breach --keyword poc --format markdown
 
   # Set token once and reuse automatically
   %s set-token $DISCORD_TOKEN

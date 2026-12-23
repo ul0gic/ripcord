@@ -1,8 +1,11 @@
+// Does:  Routes commands and assembles the export.
+// Holds: Both formats receive the same chronological selection.
 package main
 
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -33,31 +36,24 @@ func main() {
 	}
 
 	client := NewDiscordClient(cfg.Token)
-	messages, stats, err := client.ScrapeChannel(&cfg.Options)
+	selected, err := client.ScrapeChannel(&cfg.Options)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "scrape failed:", err)
 		os.Exit(1)
 	}
 
-	if len(messages) == 0 && !cfg.Quiet {
+	messages := selected.messages
+	if len(messages) == 0 && !cfg.Options.Quiet {
 		fmt.Println("no messages matched the provided filters")
 	}
 
-	reverseMessages(messages)
+	slices.Reverse(messages)
 
 	export := Export{
 		ChannelID:    cfg.Options.ChannelID,
 		ExportedAt:   time.Now().UTC(),
 		MessageCount: len(messages),
 		Messages:     messages,
-		Filters: FilterSummary{
-			Since:    cfg.Options.Since,
-			Until:    cfg.Options.Until,
-			Keywords: cfg.Options.Keywords,
-			Users:    cfg.Options.Users,
-			Limit:    cfg.Options.MaxMessages,
-		},
-		Stats: stats,
 	}
 
 	outputs, err := writeOutputs(&export, cfg)
@@ -66,13 +62,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	if !cfg.Quiet {
+	if !cfg.Options.Quiet {
 		fmt.Printf("wrote %d messages to %s\n", len(messages), strings.Join(outputs, ", "))
-	}
-}
-
-func reverseMessages(messages []Message) {
-	for i, j := 0, len(messages)-1; i < j; i, j = i+1, j-1 {
-		messages[i], messages[j] = messages[j], messages[i]
+		fmt.Printf("scanned %d channel messages, %d API requests, %d rate limit responses\n",
+			selected.scanned, client.requests, client.rateLimitHits)
 	}
 }

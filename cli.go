@@ -1,3 +1,5 @@
+// Does:  Resolves command flags, credentials and the message window.
+// Holds: The same normalized filters apply to every page.
 package main
 
 import (
@@ -5,7 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,18 +21,17 @@ type runConfig struct {
 	Token        string
 	OutputPrefix string
 	Format       string
-	Quiet        bool
 	Options      scrapeOptions
 }
 
 type scrapeOptions struct {
-	ChannelID   string
-	Keywords    []string
-	Users       []string
-	MaxMessages int
-	Since       *time.Time
-	Until       *time.Time
-	Quiet       bool
+	ChannelID string
+	Since     *time.Time
+	Until     *time.Time
+	Keywords  []string
+	Users     []string
+	Limit     int
+	Quiet     bool
 }
 
 func (m *multiValue) String() string {
@@ -35,8 +39,8 @@ func (m *multiValue) String() string {
 }
 
 func (m *multiValue) Set(value string) error {
-	trimmed := strings.TrimSpace(value)
-	if trimmed != "" {
+	trimmed := strings.ToLower(strings.TrimSpace(value))
+	if trimmed != "" && !slices.Contains(*m, trimmed) {
 		*m = append(*m, trimmed)
 	}
 	return nil
@@ -65,13 +69,22 @@ func parseConfig() (*runConfig, error) {
 
 	flag.Parse()
 
-	resolvedToken := resolveToken(*token)
+	resolvedToken, err := resolveToken(*token)
+	if err != nil {
+		return nil, err
+	}
 	if resolvedToken == "" {
 		return nil, errors.New("missing Discord token (pass --token, set DISCORD_TOKEN, or run `ripcord set-token`)")
 	}
 
 	if *channel == "" {
 		return nil, errors.New("--channel is required")
+	}
+	if id, err := strconv.ParseUint(*channel, 10, 64); err != nil || id == 0 {
+		return nil, errors.New("--channel must be a positive decimal ID")
+	}
+	if *maxMessages < 0 {
+		return nil, errors.New("--max cannot be negative")
 	}
 
 	fmtChoice, err := normalizeFormat(*format)
@@ -88,30 +101,29 @@ func parseConfig() (*runConfig, error) {
 		Token:        resolvedToken,
 		OutputPrefix: resolveOutputPrefix(*output, *channel),
 		Format:       fmtChoice,
-		Quiet:        *quiet,
 		Options: scrapeOptions{
-			ChannelID:   *channel,
-			Keywords:    normalizeStringList(keywords),
-			Users:       normalizeStringList(users),
-			MaxMessages: *maxMessages,
-			Since:       since,
-			Until:       until,
-			Quiet:       *quiet,
+			ChannelID: *channel,
+			Keywords:  keywords,
+			Users:     users,
+			Limit:     *maxMessages,
+			Since:     since,
+			Until:     until,
+			Quiet:     *quiet,
 		},
 	}
 
 	return cfg, nil
 }
 
-func resolveToken(flagValue string) string {
+func resolveToken(flagValue string) (string, error) {
 	if t := strings.TrimSpace(flagValue); t != "" {
-		return t
+		return t, nil
 	}
 	if t := strings.TrimSpace(os.Getenv("DISCORD_TOKEN")); t != "" {
-		return t
+		return t, nil
 	}
 	if t := strings.TrimSpace(os.Getenv("DISCORD_AUTH_TOKEN")); t != "" {
-		return t
+		return t, nil
 	}
 	return readTokenFromEnvFile()
 }
@@ -135,11 +147,12 @@ func resolveTimeWindow(rangeStr string, daysBack, hoursBack int) (since, until *
 		}
 		return &start, &end, nil
 	}
+	const maxHours = math.MaxInt64 / int64(time.Hour)
+	if daysBack < 0 || hoursBack < 0 || int64(hoursBack) > maxHours || int64(daysBack) > (maxHours-int64(hoursBack))/24 {
+		return nil, nil, errors.New("days/hours window is out of range")
+	}
 	if daysBack > 0 || hoursBack > 0 {
-		totalHours := (daysBack * 24) + hoursBack
-		if totalHours <= 0 {
-			return nil, nil, errors.New("days/hours window must be positive")
-		}
+		totalHours := daysBack*24 + hoursBack
 		cutoff := time.Now().UTC().Add(-time.Duration(totalHours) * time.Hour)
 		return &cutoff, nil, nil
 	}
@@ -155,30 +168,13 @@ func resolveOutputPrefix(flagValue, channel string) string {
 	return fmt.Sprintf("discord_%s_%s", channel, timestamp)
 }
 
-func normalizeStringList(values []string) []string {
-	out := make([]string, 0, len(values))
-	for _, v := range values {
-		if trimmed := strings.ToLower(strings.TrimSpace(v)); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	return out
-}
-
 func parseTimestamp(value string) (time.Time, error) {
 	v := strings.TrimSpace(value)
 	if v == "" {
 		return time.Time{}, errors.New("empty time value")
 	}
 	parsed, err := time.Parse(time.RFC3339, v)
-	if err == nil {
-		return parsed.UTC(), nil
-	}
-	parsed, err = time.Parse(time.RFC3339Nano, v)
-	if err == nil {
-		return parsed.UTC(), nil
-	}
-	return time.Time{}, err
+	return parsed.UTC(), err
 }
 
 func parseRange(value string) (start, end time.Time, err error) {
