@@ -1,108 +1,129 @@
-[![CI](https://github.com/ul0gic/ripcord/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ul0gic/ripcord/actions/workflows/ci.yml) [![CodeQL](https://github.com/ul0gic/ripcord/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ul0gic/ripcord/actions/workflows/codeql.yml) [![Release](https://img.shields.io/github/v/release/ul0gic/ripcord?sort=semver&color=blue)](https://github.com/ul0gic/ripcord/releases) [![Go Version](https://img.shields.io/badge/go-1.26.2+-00ADD8?logo=go&logoColor=white)](#) [![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macOS%20%7C%20windows-blue)](#) [![Status](https://img.shields.io/badge/status-beta-yellow)](#)
+# Ripcord
 
-<h1 align="center">RIPCORD</h1>
-<p align="center">Research Indexed Platform for Channel Observation, Retrieval & Discovery</p>
+[![CI](https://github.com/ul0gic/ripcord/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ul0gic/ripcord/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ul0gic/ripcord)](https://github.com/ul0gic/ripcord/releases/latest)
 
-Ripcord is a no-database, no-frills research tool that lets you sweep a Discord channel and drop the results as JSON or Markdown directly into the directory you ran the command from. Tuned filters (time spans, keywords, user/bot controls) let you dig through history quickly.
+Ripcord exports text messages from one Discord channel to JSON or Markdown.
+It writes the oldest message first. You can filter by author, keyword and time.
 
----
+## Install
 
-## Features at a Glance
+Download the [latest release](https://github.com/ul0gic/ripcord/releases/latest)
+for Linux, macOS or Windows. Extract the archive and put the executable in a
+directory on your `PATH`.
 
-| Feature | Details |
-|---------|---------|
-| Token Aware | Works with `--token`, the `DISCORD_TOKEN` env var, or the built-in `set-token` subcommand that writes a dedicated `~/.discord.env` file (mode 0600) which Ripcord reads automatically. |
-| Flexible Filters | Use `--hours <n>` for short runs, `--days <n>` for longer spans, or `--range`, plus repeatable `--keyword`, `--user`, and `--max` filters (bots are skipped automatically). |
-| Portable Output | `--format json|markdown|both` and custom filename prefixes; both formats land in the current working directory. |
-| Zero Infrastructure | Pure CLI workflow—no database, queues, or external storage required. |
+If you have [Go](https://go.dev/dl/), you can install Ripcord from source.
 
----
-
-## Install & Token Setup
-
-1. **Install the binary**
-
-   ```bash
-   go install github.com/ul0gic/ripcord@latest
-   ```
-
-   This drops the binary in the following locations:
-
-   | OS / Shell | Path after `go install` |
-   |-----------|-------------------------|
-   | Linux, macOS | `~/go/bin` |
-   | Other Unix (custom GOPATH) | `$(go env GOPATH)/bin` |
-
-2. **Store your Discord token**
-
-   ```bash
-   ripcord set-token "$DISCORD_TOKEN"
-   ```
-
-   This writes the token to `~/.discord.env` with permissions `0600`. Ripcord reads the file automatically on each run, so no shell reload or `source` step is required. Your shell config (`~/.bashrc`, `~/.zshrc`, etc.) is left untouched.
-
-   If you'd rather export the token yourself (e.g. in CI or a per-shell session), set the `DISCORD_TOKEN` environment variable directly — it takes precedence over the file.
-
-3. **Prepare the channel**
-
-   Enable Discord’s Developer Mode and use **Copy Channel ID** on the channel you want to scrape. Pass that value to `--channel` when running Ripcord.
-
-## CLI Reference
-
-| Category | Flags / Description |
-|----------|---------------------|
-| Usage | `ripcord --channel <id> [flags]`   Scrape a channel and export history |
-| Token | `ripcord set-token <token>`  Writes the token to `~/.discord.env` (mode 0600) so it persists across runs |
-| Required | `--channel <id>` |
-| Relative Window | `--hours <n>` for short runs or `--days <n>` for longer spans (at least one required) |
-| Range | `--range start,end` (RFC3339 UTC timestamps) |
-| Content Filters | Repeat `--keyword foo`; add `--user ul0gic` to target authors |
-| Output | `--format json|markdown|both` · `--output <prefix>` · `--max <n>` · `--quiet` |
-| Notes | Tokens are resolved in order: `--token` → `$DISCORD_TOKEN` → `$DISCORD_AUTH_TOKEN` → `~/.discord.env` (written by `set-token`). Stay within Discord ToS. |
-
-### CLI Examples
-
-| Goal | Example |
-|------|---------|
-| Scrape Last 24h | `ripcord --channel 12345 --days 1`
-| Scrape Last 12h | `ripcord --channel 12345 --hours 12`
-| Range | `ripcord --channel 12345 --range "2025-01-01T00:00:00Z,2025-01-02T00:00:00Z"`
-| Keyword Filter | `ripcord --channel 12345 --days 2 --keyword breach --keyword poc`
-| User Filter | `ripcord --channel 12345 --days 1 --user ul0gic`
-| Markdown Export | `ripcord --channel 12345 --days 1 --format markdown`
-| JSON Export | `ripcord --channel 12345 --days 1 --format json`
-
----
-
-## Project Layout
+```sh
+go install github.com/ul0gic/ripcord@latest
 ```
-ripcord/
-├─ main.go          # Entrypoint; routes set-token vs scrape, assembles export summary
-├─ cli.go           # Flag parsing, runConfig, fancy usage output
-├─ help.go          # ASCII usage banner template
-├─ client.go        # Discord API client, pagination, keyword filters
-├─ export.go        # JSON + Markdown writers and path helpers
-├─ token.go         # Set-token implementation, ~/.discord.env read/write
-├─ types.go         # Shared data structures for messages, exports, stats
-├─ constants.go     # API base URL, user agent, batch size caps
-└─ go.mod           # Minimal module definition (no external deps yet)
+
+Run `ripcord --help` to check the installation.
+
+## Export one author's messages
+
+1. Set the `DISCORD_TOKEN` environment variable to your application's
+   [Discord authorization value](https://docs.discord.com/developers/reference#authentication).
+   Include the prefix. Ripcord does not add one.
+2. In Discord, enable **Developer Mode** under **User Settings > Advanced**.
+3. Right-click the channel and select **Copy Channel ID**.
+4. Right-click the author and select **Copy User ID**.
+5. Replace the example IDs in this command with the IDs you copied.
+
+```sh
+ripcord --channel 12345 --user 67890 --hours 24 --output messages
 ```
-Every file is intentionally flat to keep the repo approachable—ideal for quick hacks or contributions.
 
----
+Open `messages.json` in the current directory. To include all authors, omit
+`--user 67890`. Ripcord skips bots and messages without text.
 
-## Notes & Etiquette
-- Operate within Discord’s Terms of Service and only scrape content you are authorized to access.
-- User tokens can expire; rerun `ripcord set-token <new-token>` if you hit 401s.
-- Markdown exports are designed for human review; JSON retains the normalized schema for tooling.
+Use Ripcord only where you have permission to export messages. Follow the
+[Discord Developer Policy](https://support-dev.discord.com/hc/en-us/articles/8563934450327-Discord-Developer-Policy).
+Discord [prohibits automation of personal accounts](https://support.discord.com/hc/en-us/articles/115002192352-Automated-User-Accounts-Self-Bots).
 
-Have ideas or want to add another output format? Crack open the relevant file (see the project layout table) and go wild.
+## Select messages
 
----
+Save the 50 newest messages that contain `build` or `release` in `notes.md`.
 
-## Contributing & Local Development
-- Clone the repo, run `make build` (or `go build ./...`), and keep changes scoped.
-- Run `make verify` before pushing — runs `go vet`, `go test -race`, and `golangci-lint` (the same gates CI enforces). Install golangci-lint via `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest`.
-- Use short commit formats like `feat: add --range flag`; describe CLI behavior and attach sample logs/outputs in PR descriptions.
+```sh
+ripcord --channel 12345 --days 7 --keyword build --keyword release --max 50 --format markdown --output notes
+```
 
-I am not responsible for what people do with this research tool.
+Export a fixed time range in both formats.
+
+```sh
+ripcord --channel 12345 --range "2026-01-01T00:00:00Z,2026-01-02T00:00:00Z" --format both --output archive
+```
+
+| Option | Effect |
+| --- | --- |
+| `--channel ID` | Select one channel. Required for each export. |
+| `--hours N`, `--days N` | Look back from the current time. If you supply both, Ripcord adds them. |
+| `--range START,END` | Include both RFC 3339 timestamps. This option overrides `--hours` and `--days`. |
+| `--user VALUE` | Match a user ID, username or display name. Use an ID to distinguish people with the same name. |
+| `--keyword TEXT` | Match text anywhere in the message. |
+| `--max N` | Keep the newest N matches. The default, `0`, keeps all matches. |
+| `--format FORMAT` | Select `json` (default), `markdown` (`md`) or `both`. |
+| `--output PREFIX` | Set the file path without the extension. The default is `discord_<channel>_<timestamp>`. |
+| `--quiet` | Show errors only. |
+
+Specify a time range or a positive number of hours or days. Repeat `--user`
+to select more authors. Repeat `--keyword` to match any listed keyword.
+If you use both filters, a message must match an author and a keyword.
+Matching ignores case.
+
+Ripcord reads channel history and applies these filters locally. A search for
+one author can read many messages. The terminal shows how many messages
+Ripcord scanned and how many it saved.
+
+## Read the output
+
+`--format both --output archive` writes `archive.json` and `archive.md`.
+Both files contain the same selection. Ripcord preserves URLs and emoji in
+the text. It omits attachments, reactions, embeds and reply details.
+
+```json
+{
+  "channel_id": "12345",
+  "exported_at": "2026-01-02T00:00:00Z",
+  "message_count": 1,
+  "messages": [
+    {
+      "id": "1456255637913600000",
+      "user_id": "67890",
+      "username": "alex",
+      "content": "The build passed.",
+      "timestamp": "2026-01-01T12:00:00Z"
+    }
+  ]
+}
+```
+
+If no messages match, `messages` is an empty array. If you used v0.1.x, read
+`user_id` and `username` in place of `author.id` and `author.username`.
+Read `channel_id` from the top of the export.
+
+Use a directory you control. Ripcord replaces each file after it writes and
+closes the new file. It refuses symbolic links. With `--format both`, the
+JSON file remains available if the Markdown write fails.
+
+## Store a token
+
+To reuse the current token in other sessions, run this command in a POSIX shell.
+
+```sh
+ripcord set-token "$DISCORD_TOKEN"
+```
+
+Ripcord stores the token in `~/.discord.env` as plain text.
+On Unix, the file has mode `0600` or stricter. Ripcord reads it automatically.
+
+Ripcord uses the first nonempty value from `--token`, `DISCORD_TOKEN`,
+`DISCORD_AUTH_TOKEN` and `~/.discord.env`, in that order. If you get HTTP 401,
+check whether an environment variable overrides the saved token.
+
+## Build from source
+
+Use the Go version in [go.mod](https://github.com/ul0gic/ripcord/blob/main/go.mod)
+or later. Run `make build` to create `bin/ripcord`. Use `make verify` for
+`go vet`, `go test -race` and [golangci-lint](https://golangci-lint.run/).
