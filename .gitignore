@@ -17,10 +17,6 @@ coverage.html
 .idea/
 .vscode/
 
-# Local development tools
-/.codex/
-/.agents/
-
 # Credentials — defense in depth (token lives at ~/.discord.env, not in repo)
 .env
 .env.*
